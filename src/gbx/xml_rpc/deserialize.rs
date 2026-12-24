@@ -331,8 +331,13 @@ impl Method {
                     match s.parse() {
                         Ok(v) => value = Some(v),
                         Err(e) => {
-                            println!("failed to read value: {}", e);
-                            return Err(Error::MalformedInput);
+                            // retry as a number
+                            match s.parse::<u32>() {
+                                Ok(n) => value = Some(n != 0),
+                                Err(e) => {
+                                    return Err(Error::MalformedInput);
+                                },
+                            }
                         },
                     }
                 }

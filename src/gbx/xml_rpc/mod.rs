@@ -8,17 +8,17 @@ use std::collections::HashMap;
 
 pub use error::Error;
 
-enum Method {
+pub enum Method {
     Call(Call),
     Response(Response),
 }
 
-struct Call {
-    name: String,
-    params: Vec<Value>,
+pub struct Call {
+    pub name: String,
+    pub params: Vec<Value>,
 }
 
-enum Response {
+pub enum Response {
     Success {
         params: Vec<Value>,
     },
@@ -29,7 +29,7 @@ enum Response {
 }
 
 #[derive(PartialEq, Eq, Debug)]
-enum Value {
+pub enum Value {
     Bool(bool),
     Int(i32),
     String(String),
