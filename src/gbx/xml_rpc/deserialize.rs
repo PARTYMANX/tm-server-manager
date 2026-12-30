@@ -11,7 +11,7 @@ impl Method {
 
         let mut reader = quick_xml::Reader::from_str(input_str);
 
-        let mut is_call = false;
+        let is_call;
         loop {
             match reader.read_event() {
                 Ok(quick_xml::events::Event::Start(e)) => {

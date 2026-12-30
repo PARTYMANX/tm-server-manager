@@ -1,7 +1,8 @@
 mod gbx;
 
-fn main() {
+#[tokio::main]
+async fn main() {
     println!("Hello, world!");
 
-    gbx::GbxCommunicator::new();
+    gbx::GbxRemoteConnection::new().await;
 }
