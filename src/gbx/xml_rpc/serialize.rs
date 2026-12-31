@@ -86,7 +86,12 @@ impl Method {
             Value::Bool(b) => {
                 writer.write_event(quick_xml::events::Event::Start(quick_xml::events::BytesStart::new("boolean")))?;
 
-                writer.write_event(quick_xml::events::Event::Text(quick_xml::events::BytesText::new(&b.to_string())))?;
+                // trackmania is wrong here. it only accepts 0/1 as booleans
+                let string = match b {
+                    true => "1",
+                    false => "0",
+                };
+                writer.write_event(quick_xml::events::Event::Text(quick_xml::events::BytesText::new(&string)))?;
 
                 writer.write_event(quick_xml::events::Event::End(quick_xml::events::BytesEnd::new("boolean")))?;
             },

@@ -5,22 +5,18 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 mod xml_rpc;
 mod packet;
 
+#[derive(Clone)]
 pub struct GbxRemoteConnection {
     handler: Arc<Mutex<u32>>,
     rq_tx: tokio::sync::mpsc::Sender<Request>,
     rs_tx: tokio::sync::broadcast::Sender<Response>,
+    cb_rx: Arc<Mutex<tokio::sync::mpsc::Receiver<xml_rpc::Call>>>,
 }
 
 impl GbxRemoteConnection {
-    pub async fn new() {
+    pub async fn new(addr: SocketAddr) -> Self {
         // TODO: accept ip/port
-        let (rq_tx, rs_tx, handler) = GbxCommunicator::new().await;
-
-        let mut result = Self {
-            rq_tx,
-            rs_tx,
-            handler,
-        };
+        let mut result = GbxCommunicator::new(addr).await;
 
         // authenticate
         let auth_data = xml_rpc::Method::Call(xml_rpc::Call {
@@ -36,6 +32,27 @@ impl GbxRemoteConnection {
             xml_rpc::Response::Success { params } => {
                 if let xml_rpc::Value::Bool(auth_result) = params[0] {
                     println!("Auth response: {}", auth_result);
+                }
+            },
+            xml_rpc::Response::Fault { code, string } => {
+                println!("Fault returned: Code: {}, String: \"{}\"", code, string);
+            },
+        }
+
+        // enable callbacks
+        let callback_data = xml_rpc::Method::Call(xml_rpc::Call {
+            name: "EnableCallbacks".to_owned(),
+            params: vec![
+                xml_rpc::Value::Bool(true),
+            ],
+        });
+        println!("CALL: {}", str::from_utf8(&callback_data.to_bytes().unwrap()).unwrap());
+        let callback_response = result.send_request(callback_data).await;
+
+        match callback_response {
+            xml_rpc::Response::Success { params } => {
+                if let xml_rpc::Value::Bool(callback_result) = params[0] {
+                    println!("Callbacks response: {}", callback_result);
                 }
             },
             xml_rpc::Response::Fault { code, string } => {
@@ -62,6 +79,8 @@ impl GbxRemoteConnection {
                 println!("Fault returned: Code: {}, String: \"{}\"", code, string);
             },
         }
+
+        result
     }
 
     pub async fn send_request(&mut self, data: xml_rpc::Method) -> xml_rpc::Response {
@@ -88,19 +107,25 @@ impl GbxRemoteConnection {
             }
         }
     }
+
+    pub async fn recv_callback(&mut self) -> Option<xml_rpc::Call> {
+        let mut rx = self.cb_rx.lock().unwrap();
+
+        rx.recv().await
+    }
 }
 
-pub struct GbxCommunicator {
+struct GbxCommunicator {
     server_socket: tokio::net::TcpStream,
     handler: Arc<Mutex<u32>>,
     rq_rx: tokio::sync::mpsc::Receiver<Request>,
     rs_tx: tokio::sync::broadcast::Sender<Response>,
+    cb_tx: tokio::sync::mpsc::Sender<xml_rpc::Call>,
 }
 
 impl GbxCommunicator {
-    pub async fn new() -> (tokio::sync::mpsc::Sender<Request>, tokio::sync::broadcast::Sender<Response>, Arc<Mutex<u32>>) {
-        // TODO: accept ip/port
-        let addr = "127.0.0.1:5000".parse().unwrap();
+    async fn new(addr: SocketAddr) -> GbxRemoteConnection {
+        // TODO: accept callback handler.
         let mut server_socket = match addr {
             SocketAddr::V4(_) => {
                 let socket = tokio::net::TcpSocket::new_v4().unwrap();
@@ -120,21 +145,30 @@ impl GbxCommunicator {
         println!("Validated server");
 
         let (rq_tx, rq_rx) = tokio::sync::mpsc::channel(4);
+        let (cb_tx, cb_rx) = tokio::sync::mpsc::channel(4);
         let (rs_tx, _) = tokio::sync::broadcast::channel(4);
         let handler = Arc::new(Mutex::new(0x80000000));
 
+        let connection = GbxRemoteConnection {
+            rq_tx,
+            rs_tx: rs_tx.clone(),
+            cb_rx: Arc::new(Mutex::new(cb_rx)),
+            handler: handler.clone(),
+        };
+
         let mut communicator = Self {
             server_socket,
-            handler: handler.clone(),
+            handler,
             rq_rx,
-            rs_tx: rs_tx.clone(),
+            rs_tx,
+            cb_tx,
         };
 
         tokio::spawn(async move {
             communicator.message_loop().await
         });
 
-        return (rq_tx, rs_tx, handler);
+        return connection;
     }
 
     async fn message_loop(&mut self) {
@@ -148,8 +182,22 @@ impl GbxCommunicator {
                     let (handler, data) = Self::recv_packet(size as usize, &mut self.server_socket).await;
 
                     match data {
-                        xml_rpc::Method::Call(call) => todo!(),
+                        xml_rpc::Method::Call(call) => {
+                            {
+                                /*
+                                let mut h = self.handler.lock().unwrap();
+                                let next_handler = handler + 1;
+                                if *h < next_handler {
+                                    *h = next_handler;
+                                }
+                                */
+                                println!("CALLBACK HANDLER: {:#010x}", handler);
+                            }
+
+                            self.cb_tx.send(call).await.unwrap();
+                        },
                         xml_rpc::Method::Response(r) => {
+                            println!("response");
                             let response = Response {
                                 handler,
                                 data: r,
@@ -158,18 +206,19 @@ impl GbxCommunicator {
                             self.rs_tx.send(response).unwrap();
                         },
                     }
-
-                    // read packet. if callback, spawn callback handler, if response, broadcast response...?
                 }
                 req = self.rq_rx.recv() => {
                     if let Some(r) = req {
                         println!("got request");
 
                         Self::send_packet(r.data, r.handler, &mut self.server_socket).await;
+                    } else {
+                        break;
                     }
                 }
             };
         }
+        println!("Message loop terminating");
     }
 
     async fn validate_server(socket: &mut tokio::net::TcpStream) -> bool {
@@ -185,6 +234,7 @@ impl GbxCommunicator {
         buf == b"GBXRemote 2"
     }
 
+    // TODO: make the next two functions use &mut self
     async fn send_packet(data: xml_rpc::Method, handler: u32, socket: &mut tokio::net::TcpStream) -> bool {
         let bytes = match data.to_bytes() {
             Ok(v) => v,

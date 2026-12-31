@@ -35,10 +35,10 @@ impl Method {
         }
 
         if is_call {
-            let call = Self::parse_call(&mut reader).unwrap();
+            let call = Self::parse_call(&mut reader)?;
             Ok(Self::Call(call))
         } else {
-            let response = Self::parse_response(&mut reader).unwrap();
+            let response = Self::parse_response(&mut reader)?;
             Ok(Self::Response(response))
         }
     }
@@ -56,7 +56,10 @@ impl Method {
                         "methodName" => {
                             method_name = Some(Self::parse_method_name(reader)?);
                         },
-                        _ => return Err(Error::UnexpectedTag),
+                        _ => {
+                            println!("unexpected tag at start of call");
+                            return Err(Error::UnexpectedTag);
+                        },
                     };
                 },
                 Ok(quick_xml::events::Event::End(e)) => {
@@ -64,7 +67,10 @@ impl Method {
                         "methodCall" => {
                             break;
                         },
-                        _ => return Err(Error::MalformedInput),    // TODO: error
+                        _ => {
+                            println!("unexpected tag at end of call");
+                            return Err(Error::MalformedInput);
+                        },    // TODO: error
                     };
                 }
                 Err(e) => {
@@ -147,7 +153,10 @@ impl Method {
                         "value" => {
                             value = Some(Self::parse_value(reader)?);
                         },
-                        _ => return Err(Error::UnexpectedTag),
+                        _ => {
+                            eprintln!("Unexpected tag in fault start");
+                            return Err(Error::UnexpectedTag)
+                        },
                     };
                 }
                 Ok(quick_xml::events::Event::End(e)) => {
@@ -156,6 +165,7 @@ impl Method {
                             if let Some(v) = value {
                                 return Ok(v);
                             } else {
+                                eprintln!("Unexpected tag in fault end");
                                 return Err(Error::UnexpectedTag);
                             }
                         },
@@ -179,7 +189,10 @@ impl Method {
                         "param" => {
                             value.push(Self::parse_param(reader)?);
                         },
-                        _ => return Err(Error::UnexpectedTag),
+                        _ => {
+                            eprintln!("Unexpected tag in params start");
+                            return Err(Error::UnexpectedTag);
+                        },
                     };
                 },
                 Ok(quick_xml::events::Event::End(e)) => {
@@ -187,7 +200,10 @@ impl Method {
                         "params" => {
                             return Ok(value);
                         },
-                        _ => return Err(Error::MalformedInput),    // TODO: error
+                        _ => {
+                            eprintln!("Unexpected tag in params end");
+                            return Err(Error::MalformedInput);
+                        },    // TODO: error
                     };
                 }
                 Err(e) => {
@@ -209,7 +225,10 @@ impl Method {
                         "value" => {
                             value = Some(Self::parse_value(reader)?);
                         },
-                        _ => return Err(Error::UnexpectedTag),
+                        _ => {
+                            eprintln!("Unexpected tag in param start");
+                            return Err(Error::UnexpectedTag);
+                        },
                     };
                 }
                 Ok(quick_xml::events::Event::End(e)) => {
@@ -218,6 +237,7 @@ impl Method {
                             if let Some(v) = value {
                                 return Ok(v);
                             } else {
+                                eprintln!("Unexpected tag in param end");
                                 return Err(Error::UnexpectedTag);
                             }
                         },
@@ -267,7 +287,10 @@ impl Method {
                             let v = Self::parse_struct(reader)?;
                             value = Some(Value::Struct(v));
                         }
-                        _ => return Err(Error::UnexpectedTag),
+                        _ => {
+                            println!("Unrecognized value type: {}", e.local_name().into_inner());
+                            return Err(Error::UnexpectedTag)
+                        }
                     };
                 }
                 Ok(quick_xml::events::Event::End(e)) => {
@@ -276,6 +299,7 @@ impl Method {
                             if let Some(v) = value {
                                 return Ok(v);
                             } else {
+                                eprintln!("Unexpected tag in value end: {}", e.local_name().into_inner());
                                 return Err(Error::UnexpectedTag);
                             }
                         },
@@ -309,6 +333,7 @@ impl Method {
                             if let Some(v) = value {
                                 return Ok(v);
                             } else {
+                                eprintln!("Int missing value!");
                                 return Err(Error::UnexpectedTag);
                             }
                         },
@@ -347,6 +372,7 @@ impl Method {
                             if let Some(v) = value {
                                 return Ok(v);
                             } else {
+                                eprintln!("Bool missing value!");
                                 return Err(Error::UnexpectedTag);
                             }
                         },
@@ -374,7 +400,7 @@ impl Method {
                             if let Some(v) = value {
                                 return Ok(v);
                             } else {
-                                return Err(Error::UnexpectedTag);
+                                return Ok("".to_owned());
                             }
                         },
                         _ => return Err(Error::MalformedInput),
@@ -401,6 +427,7 @@ impl Method {
                             if let Some(v) = value {
                                 return Ok(v);
                             } else {
+                                eprintln!("unexpected tag in method name");
                                 return Err(Error::UnexpectedTag);
                             }
                         },
@@ -429,6 +456,7 @@ impl Method {
                             if let Some(v) = value {
                                 return Ok(v);
                             } else {
+                                eprintln!("unexpected tag in struct name");
                                 return Err(Error::UnexpectedTag);
                             }
                         },
